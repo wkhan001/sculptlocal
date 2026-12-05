@@ -87,12 +87,33 @@ nav button{transition:all .2s}
 .bl b{color:var(--acc)}
 details.gl summary{cursor:pointer;font-weight:700;color:var(--acc);padding:4px 0}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+#chatFab{position:fixed;right:14px;bottom:14px;z-index:60;width:56px;height:56px;border-radius:50%;padding:0;font-size:24px;box-shadow:0 6px 20px rgba(0,0,0,.3);animation:pop .5s ease both}
+#chatFab.hint{animation:glow 1.4s ease-in-out infinite}
+#chatFab.hidden{display:none}
+#chatPanel{position:fixed;right:10px;bottom:10px;z-index:61;width:min(94vw,420px);height:min(72vh,560px);background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:18px;box-shadow:0 12px 40px rgba(0,0,0,.35);display:flex;flex-direction:column;overflow:hidden;transform-origin:bottom right;transition:transform .28s cubic-bezier(.2,.9,.3,1.2),opacity .2s}
+#chatPanel.closed{transform:scale(.2);opacity:0;pointer-events:none}
+#chatHead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);font-weight:700}
+#chatHead span.sp{flex:1}
+#chatHead button{padding:4px 9px;font-size:12px}
+#chatAbout{font-size:12px;color:var(--acc);padding:6px 12px 0;min-height:22px}
+#chatLog{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.msg{max-width:88%;padding:9px 12px;border-radius:14px;font-size:14px;line-height:1.45;animation:rise .25s ease both;white-space:pre-wrap}
+.msg.me{align-self:flex-end;background:var(--acc);color:var(--btx);border-bottom-right-radius:4px}
+.msg.bot{align-self:flex-start;background:color-mix(in srgb,var(--acc) 10%,var(--card));border:1px solid var(--line);border-bottom-left-radius:4px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 6px}
+.chips button{font-size:12px;padding:6px 10px;border-radius:99px}
+#chatForm{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}
+#chatIn{flex:1;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:12px;padding:10px;font-size:16px}
+#chatSet{padding:10px 12px;border-top:1px solid var(--line);font-size:12.5px;color:var(--mut)}
+#chatSet input{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:8px;margin:6px 0;font-size:16px}
+.typing{opacity:.6}
 </style>
 </head>
 <body>
 <header>
   <button class="sec" id="themeBtn" aria-label="Switch light or dark theme">Dark mode</button>
-  <h1>Sculpt<span>Local</span> <span style="font-size:12px;color:var(--mut)">v6</span></h1>
+  <h1>Sculpt<span>Local</span> <span style="font-size:12px;color:var(--mut)">v7</span></h1>
   <div class="sub">Personal-study face measurement, on this device only. Every reading comes with its uncertainty, a plain-language meaning, and published reference values where they exist.</div>
 </header>
 <nav>
@@ -193,7 +214,7 @@ details.gl summary{cursor:pointer;font-weight:700;color:var(--acc);padding:4px 0
   </div>
 </section>
 </main>
-<footer>Landmark model: Google MediaPipe Face Mesh (Apache-2.0), bundled and run in your browser. Nothing leaves your device. Only numeric results are stored (localStorage), never photos.</footer>
+<footer>Landmark model: Google MediaPipe Face Mesh (Apache-2.0), bundled and run in your browser. Nothing leaves your device unless you switch on the optional Claude chat (then only the numbers, never photos, are sent). Only numeric results are stored (localStorage), never photos.</footer>
 
 <script src="mp/face_mesh.js"></script>
 <script>
@@ -952,6 +973,84 @@ function switchTab(t){
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 applyTheme((()=>{try{return localStorage.getItem('sculptlocal.theme')||'light';}catch(e){return 'light';}})());
 renderTrendSel();showLive();
+
+/* ================= Ask chat (explains what you are reading) ================= */
+const CHAT_KEY='sculptlocal.claudeKey';
+const chatCtx={sel:null,selTitle:'',hist:[]};
+const GLOSS=[
+ [/canon/i,'A "canon" is an old rule of thumb for ideal face proportions, used by Greek and Renaissance artists. Example: the space between your eyes should equal one eye width. Researchers measured ordinary adults (Southern Chinese, Greek, Arabian Peninsula and others) and found very few people match each rule, often under 20%. So not matching is normal.'],
+ [/harmony/i,'The harmony index is how close your proportions are to six classic rules at once. 100 means all six matched exactly; almost nobody gets that. It describes proportions only. It is not a score of attractiveness or health, and no published average exists for it.'],
+ [/chinese|greek|arab|study|studies|research/i,'The studies measured ordinary adults to test whether real faces follow the classic canons: Southern Chinese adults (n=103), Greek young adults, and Arabian Peninsula adults (n=168), plus Indian-descent and other groups. The shared finding: each rule is matched by only a minority, and the common patterns differ a bit by group (for example, eyes set wider apart than one eye width, and a lower third bigger than the middle third). They describe groups, not any one person.'],
+ [/symmetr|asym|left|right|midline/i,'Symmetry compares your left and right sides across a centre line through your pupils. No real face is perfectly symmetrical. In 3D scans of healthy adults, differences of roughly 0.6 to 4.6 mm at single points were normal, and over half had 2 to 5 mm overall. Under about 3% difference in this app counts as practically equal. R and L always mean YOUR right and left.'],
+ [/±|sd|wobble|uncertain|error|accura|precise/i,'The ± is how much the number wobbled across the burst of frames. A small ± means a steady measurement. A big ± means retake with better light, a level head and a relaxed face. Even a steady number is limited by your camera, lens and distance, so treat results as careful estimates, not clinical measurements.'],
+ [/ancest|origin|race|ethnic/i,'A face cannot reliably show ancestry. Variation inside any group is huge and groups overlap, and many people are mixed. The study averages describe populations, not individuals. This app does not guess ancestry. A DNA test is the dependable way.'],
+ [/attract|beaut|ugly|hot|rate|score|good|bad/i,'Nothing here rates your looks. The readings describe proportions and compare them with old artist rules and with what researchers measured in real groups. The studies themselves concluded the rules should not be used as beauty goals.'],
+ [/mm|millimet|calibrat|ipd|pupil dist/i,'Enter your pupil distance (from a glasses prescription, usually 55 to 70 mm) in the Calibration card on the Results tab and distances also appear in millimetres. Accuracy is limited to a few millimetres.'],
+ [/retake|blurry|light|tilt|photo|quality/i,'For the cleanest numbers: look straight into the lens, head level, mouth closed, eyes open, hair off the forehead, even light on both sides, camera at eye level about an arm and a half away.'],
+ [/mesh|landmark|468|point/i,'The app places 478 points on your face with Google MediaPipe Face Mesh, then measures distances and angles between them. The mesh has no hairline point, so the forehead top is used as a stand-in, and jaw points are approximate.']
+];
+function offlineAnswer(q){
+  const out=[];
+  if(chatCtx.sel&&/\b(this|it|mean|means|reading|normal|ideal|explain)\b/i.test(q)&&!/canon|harmony|stud|symmetr|ancest/i.test(q)){
+    const bl=chatCtx.sel.match(/Bottom line[\s\S]*?(?=Unit:|What it measures:|Typical \/ average:|The rule:|Values are|Tap to see|$)/i);
+    out.push('About "'+chatCtx.selTitle+'":\n'+(bl?bl[0].replace(/\s+/g,' ').replace('Bottom line','').replace(/Ideal:/,'\nIdeal:').replace(/You:/,'\nYou:').replace(/What it means:/,'\nWhat it means:').trim():chatCtx.sel.slice(0,500)));
+  }
+  for(const [re,a] of GLOSS) if(re.test(q)){out.push(a);if(out.length>=2)break;}
+  if(!out.length) out.push('I can explain any reading here. Tap one on the Results tab, then ask "what does this mean?". I can also explain words like canon, harmony index, symmetry, ± and the Chinese, Greek and Arabian studies. For open-ended questions, connect Claude with the settings button above.');
+  return out.join('\n\n');
+}
+function chatContext(){
+  const f=typeof scans!=='undefined'&&scans.front;if(!f)return 'No front scan yet.';
+  const r={};for(const k in f.sum)r[k]=+(+f.sum[k].v).toFixed(3);
+  return JSON.stringify(r);
+}
+async function claudeAnswer(q){
+  const key=localStorage.getItem(CHAT_KEY);
+  const sys='You explain face-measurement readings from a personal study app called SculptLocal to a complete beginner. Plain language, short, concrete, no jargon without defining it. Always say what the ideal or reference value is (if one exists), what the user\'s value is, and what it means. The six classic proportion rules (canons) came from Greek and Renaissance art; studies of Southern Chinese, Greek and Arabian Peninsula adults found few people match them, so mismatch is normal. Never rate attractiveness, never infer ancestry or ethnicity from a face, never give medical diagnoses. Say when a number is low-confidence. R and L mean the user\'s right and left. The user\'s measured values (JSON; ratios, percentages of face height, degrees) are: '+chatContext()+'. Currently selected reading on screen: '+(chatCtx.sel?chatCtx.sel.slice(0,1500):'none')+'.';
+  const msgs=chatCtx.hist.slice(-8).concat([{role:'user',content:q}]);
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:700,system:sys,messages:msgs})});
+  if(!r.ok){const t=await r.text();throw new Error(r.status===401?'That key was rejected (401). Check it in settings.':'Claude request failed ('+r.status+'). '+t.slice(0,120));}
+  const j=await r.json();return (j.content||[]).map(c=>c.text||'').join('').trim();
+}
+(function buildChat(){
+  const fab=document.createElement('button');fab.id='chatFab';fab.setAttribute('aria-label','Ask about what you are reading');fab.textContent='💬';document.body.appendChild(fab);
+  const pn=document.createElement('div');pn.id='chatPanel';pn.className='closed';
+  pn.innerHTML='<div id="chatHead"><span class="sp">Ask about your readings</span><button class="sec" id="chatGear">Claude</button><button class="sec" id="chatX">✕</button></div><div id="chatAbout"></div><div id="chatLog"></div><div class="chips" id="chatChips"></div><div id="chatSet" class="hidden"><b>Optional: connect Claude.</b> Paste your own Anthropic API key to get full answers. It is stored only in this browser on this phone and is sent only to api.anthropic.com. Your measured numbers (never photos) are sent with your question. Use a key with a low spend limit.<input id="chatKey" type="password" placeholder="sk-ant-..." autocomplete="off"><div class="row"><button id="chatKeySave">Save</button><button class="sec" id="chatKeyClear">Remove key</button></div></div><form id="chatForm"><input id="chatIn" placeholder="Ask anything about what you see…" autocomplete="off"><button>Send</button></form>';
+  document.body.appendChild(pn);
+  const log=$('#chatLog');
+  const add=(t,who)=>{const d=document.createElement('div');d.className='msg '+who;d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight;return d;};
+  const chips=()=>{const base=chatCtx.sel?['What does this mean?','Is this normal?','What is the ideal?']:['What is a canon?','What do the studies say?','How accurate is this?'];
+    $('#chatChips').innerHTML=base.map(t=>'<button class="sec" type="button">'+t+'</button>').join('');
+    $('#chatChips').querySelectorAll('button').forEach(b=>b.onclick=()=>send(b.textContent));};
+  const open=()=>{pn.classList.remove('closed');fab.classList.add('hidden');fab.classList.remove('hint');$('#chatAbout').textContent=chatCtx.sel?'About: '+chatCtx.selTitle:'Tap a reading on the Results tab, then ask about it.';chips();
+    if(!log.children.length)add('Hi. Tap any reading, then ask me what it means. I can explain the ideal value, what yours is, and what that says. Words like "canon" or the Chinese, Greek and Arabian studies are fine to ask about too.','bot');setTimeout(()=>$('#chatIn').focus(),250);};
+  const close=()=>{pn.classList.add('closed');fab.classList.remove('hidden');};
+  fab.onclick=open;$('#chatX').onclick=close;
+  $('#chatGear').onclick=()=>{$('#chatSet').classList.toggle('hidden');$('#chatKey').value=localStorage.getItem(CHAT_KEY)?'••••••••••••':'';};
+  $('#chatKeySave').onclick=()=>{const v=$('#chatKey').value.trim();if(v&&!v.startsWith('•')){localStorage.setItem(CHAT_KEY,v);add('Claude connected. Ask away.','bot');}$('#chatSet').classList.add('hidden');};
+  $('#chatKeyClear').onclick=()=>{localStorage.removeItem(CHAT_KEY);$('#chatKey').value='';add('Key removed. Using built-in explanations only.','bot');};
+  async function send(q){
+    q=(q||'').trim();if(!q)return;$('#chatIn').value='';add(q,'me');
+    const w=add('Thinking…','bot');w.classList.add('typing');
+    let a;
+    try{
+      if(localStorage.getItem(CHAT_KEY)){a=await claudeAnswer(q);chatCtx.hist.push({role:'user',content:q},{role:'assistant',content:a});}
+      else a=offlineAnswer(q);
+    }catch(e){a=String(e.message||e)+'\n\nBuilt-in answer instead:\n'+offlineAnswer(q);}
+    w.classList.remove('typing');w.textContent=a;log.scrollTop=log.scrollHeight;
+  }
+  $('#chatForm').onsubmit=e=>{e.preventDefault();send($('#chatIn').value);};
+  document.addEventListener('click',e=>{
+    const row=e.target.closest('#resultsBody .tap');if(!row||!row.classList.contains('active')){if(row&&!row.classList.contains('active')){}return;}
+  });
+  const obs=new MutationObserver(()=>{
+    const a=document.querySelector('#resultsBody .tap.active');
+    if(a){chatCtx.sel=a.innerText;const t=a.querySelector('.top span');chatCtx.selTitle=t?t.textContent.replace(/\s+/g,' ').trim():'this reading';fab.classList.add('hint');}
+    else{chatCtx.sel=null;chatCtx.selTitle='';fab.classList.remove('hint');}
+    if(!pn.classList.contains('closed')){$('#chatAbout').textContent=chatCtx.sel?'About: '+chatCtx.selTitle:'Tap a reading on the Results tab, then ask about it.';chips();}
+  });
+  obs.observe($('#resultsBody'),{subtree:true,attributes:true,attributeFilter:['class']});
+})();
 </script>
 </body>
 </html>

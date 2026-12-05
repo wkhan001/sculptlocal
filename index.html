@@ -136,16 +136,24 @@ details.gl p{margin:6px 0}
 @media (prefers-reduced-motion:reduce){.pl,.a-tuck,.a-bob,.a-bobup,.a-squash{animation:none}}
 .lvl{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);margin-left:6px;color:var(--mut);vertical-align:middle}
 .warn{border-left:4px solid #d9822b;padding-left:10px}
+
+.swstage{position:relative;width:100%;max-width:420px;margin:8px auto;background:#000;border-radius:12px;overflow:hidden}
+.swstage video{display:block;width:100%;height:auto;min-height:260px;transform:scaleX(-1);background:#000}
+.swstage .swov{position:absolute;left:0;top:0;width:100%;height:100%;transform:scaleX(-1);background:transparent;border-radius:0}
+#swRingBox{position:absolute;right:8px;top:8px;width:96px;height:96px}
+#swRing{width:96px;height:96px;background:transparent;border-radius:0}
+#swPct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;text-shadow:0 1px 3px #000}
 </style>
 </head>
 <body>
 <header>
   <button class="sec" id="themeBtn" aria-label="Switch light or dark theme">Dark mode</button>
-  <h1>Sculpt<span>Local</span> <span style="font-size:12px;color:var(--mut)">v13</span></h1>
+  <h1>Sculpt<span>Local</span> <span style="font-size:12px;color:var(--mut)">v15</span></h1>
   <div class="sub">Personal-study face measurement, on this device only. Every reading comes with its uncertainty, a plain-language meaning, and published reference values where they exist.</div>
 </header>
 <nav>
   <button class="on" data-tab="scan">Scan</button>
+  <button class="sec" data-tab="sweep">Sweep</button>
   <button class="sec" data-tab="results">Results</button>
   <button class="sec" data-tab="trends">Trends</button>
   <button class="sec" data-tab="compare">Compare</button>
@@ -193,6 +201,8 @@ details.gl p{margin:6px 0}
 </section>
 
 <section id="tab-compare" class="hidden"><div id="cmpBody"></div></section>
+
+<section id="tab-sweep" class="hidden"><div id="swBody"></div></section>
 
 <section id="tab-train" class="hidden"><div id="trnBody"></div></section>
 
@@ -1002,11 +1012,12 @@ function applyTheme(t){
 $('#themeBtn').onclick=()=>applyTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
 function switchTab(t){
   for(const b of document.querySelectorAll('nav button')){b.classList.toggle('on',b.dataset.tab===t);b.classList.toggle('sec',b.dataset.tab!==t);}
-  for(const id of ['scan','results','trends','compare','train','science'])$('#tab-'+id).classList.toggle('hidden',id!==t);
+  for(const id of ['scan','sweep','results','trends','compare','train','science'])$('#tab-'+id).classList.toggle('hidden',id!==t);
   if(t==='trends'){renderTrendSel();drawTrend();}
   if(t==='scan')scheduleLive();
   if(t==='compare')renderCompare();
   if(t==='train')renderTrain();
+  if(t==='sweep')renderSweep();else if(sw.running)swFinish(false);
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 
@@ -1221,6 +1232,7 @@ async function anatLoad(){
   const ds=new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip')));
   return {hdr,buf:await ds.arrayBuffer()};
 }
+function cssRGB(v){try{const c=document.createElement('canvas').getContext('2d');c.fillStyle='#ffffff';c.fillStyle=v.trim();c.fillRect(0,0,1,1);return c.getImageData(0,0,1,1).data;}catch(e){return [255,255,255];}}
 function m4mul(a,b){const o=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+j]*b[i*4+k];o[i*4+j]=s;}return o;}
 function m4persp(f,a,n,fr){const t=1/Math.tan(f/2),o=new Float32Array(16);o[0]=t/a;o[5]=t;o[10]=(fr+n)/(n-fr);o[11]=-1;o[14]=2*fr*n/(n-fr);return o;}
 function m4rot(yaw,pitch,dist,ty){const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
@@ -1229,7 +1241,7 @@ function m4rot(yaw,pitch,dist,ty){const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Mat
  const T=[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-ty,-dist,1];
  return m4mul(new Float32Array(T),m4mul(new Float32Array(Rx),new Float32Array(Ry)));}
 function anatInit(canvas,data){
-  const gl=canvas.getContext('webgl',{antialias:true,alpha:true});if(!gl)return false;
+  const gl=canvas.getContext('webgl',{antialias:true,alpha:false,preserveDrawingBuffer:true})||canvas.getContext('experimental-webgl',{alpha:false,preserveDrawingBuffer:true});if(!gl)return false;
   const vs=`attribute vec3 p;attribute vec3 n;uniform mat4 mvp;uniform mat4 mv;uniform float sc;uniform vec3 cen;varying vec3 vn;varying vec3 vp;
   void main(){vec3 w=p*sc;vn=mat3(mv)*n;vp=(mv*vec4(w,1.0)).xyz;gl_Position=mvp*vec4(w,1.0);}`;
   const fs=`precision mediump float;varying vec3 vn;varying vec3 vp;uniform vec3 col;uniform float alpha;uniform float glow;uniform vec3 gcol;
@@ -1251,7 +1263,7 @@ function anatDraw(time){
   const T=tr.gl;if(!T)return;const {gl,U,A,parts,hdr,cv}=T;
   const W=cv.clientWidth,H=cv.clientHeight,dpr=Math.min(2,window.devicePixelRatio||1);
   if(!W||!H)return;if(cv.width!==Math.round(W*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);}
-  gl.viewport(0,0,cv.width,cv.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.viewport(0,0,cv.width,cv.height);{const c=cssRGB(getComputedStyle(document.documentElement).getPropertyValue('--card')||'#ffffff');gl.clearColor(c[0]/255,c[1]/255,c[2]/255,1);}gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const ex=EXS.find(e=>e.k===tr.ex),yaw=tr.yaw*Math.PI/180,pitch=tr.pitch*Math.PI/180;
   const dist=(0.52/tr.zoom),ty=(1.56-hdr.c[1]),sc=hdr.s;
   const proj=m4persp(0.62,W/H,0.05,3);
@@ -1277,6 +1289,7 @@ function anatDraw(time){
   const hi=new Set(ex.hi);
   for(const g of Object.keys(ANAT_COL)){
     if(g==='skin')continue;
+    if((g==='masseter'||g==='cheek')&&!hi.has(g))continue;
     if(isB(g)&&!tr.bones&&!hi.has(g))continue;
     if(isM(g)&&!tr.muscles&&!hi.has(g))continue;
     const on=hi.has(g);
@@ -1331,9 +1344,9 @@ function renderTrain(){
   <div class="bl"><b>Bottom line</b><br><b>Ideal:</b> a study showing an exercise makes a sharper jawline or removes a double chin.<br><b>What exists:</b> small studies showing some exercises thicken specific muscles, and one small trial where cheeks looked fuller. A 2025 systematic review of mechanical facial exercises still called the evidence insufficient.<br><b>What it means:</b> exercises can change muscle, not fat under the chin, and fat cannot be burned from one spot. A double chin also depends on bone, skin and genes. Treat these as low-risk extras, not a fix.</div></div>
   <div class="card"><h3>See where the exercise works</h3>
    <div class="pills">${EXS.map(e=>`<button class="sec" data-ex="${e.k}">${e.t.replace(/ \(.*\)/,'').replace(' to the roof of the mouth','').replace(' against hand resistance','')}</button>`).join('')}</div>
-   <div style="position:relative;width:100%;height:320px;background:radial-gradient(circle at 50% 40%,var(--card),var(--bg));border-radius:14px;overflow:hidden;margin-top:6px">
-    <canvas id="anatCv" style="width:100%;height:100%;touch-action:none;display:block"></canvas>
-    <canvas id="anatOv" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas>
+   <div style="position:relative;width:100%;height:320px;background:var(--card);border-radius:14px;overflow:hidden;margin-top:6px">
+    <canvas id="anatCv" style="width:100%;height:100%;touch-action:none;display:block;background:transparent;border-radius:0"></canvas>
+    <canvas id="anatOv" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background:transparent;border-radius:0"></canvas>
     <div id="anatMsg" class="small" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">Loading 3D anatomy…</div></div>
    <div class="small" style="margin-top:6px"><b>Glowing:</b> <span id="anatHl"></span>. Drag to rotate, use the buttons to zoom.</div>
    <div class="pills"><button class="sec" id="trSkin">Skin on/off</button><button class="sec" id="trBone">Bones on/off</button><button class="sec" id="trMus">Other muscles on/off</button><button class="sec" id="trIn">+</button><button class="sec" id="trOut">−</button><button class="sec" id="trSide">Side</button><button class="sec" id="trFront">Front</button></div>
@@ -1369,6 +1382,179 @@ function renderTrain(){
   const end=()=>{tr.drag=null;};cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
   anatLoad().then(d=>{if(!anatInit(cv,d))throw new Error('no webgl');tr.gl.ov=document.getElementById('anatOv');document.getElementById('anatMsg').remove();requestAnimationFrame(anatLoop);})
    .catch(err=>{const m=document.getElementById('anatMsg');if(m)m.textContent='3D view is not available on this browser ('+err.message+'). The exercise text below still works.';});
+}
+
+/* ================= Sweep tab: live continuous face mapping ================= */
+const SW_OVAL=[10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109,10];
+const SW_KEY=[33,133,263,362,468,473,1,61,291,152,10,234,454,58,288,13,14,168,2,129,358];
+const SW_SEG=16,SW_MIN=14,SW_NEED=4;
+const sw={running:false,own:false,stream:null,samples:[],seg:new Array(SW_SEG).fill(0),front:0,baseP:null,baseBuf:[],canv:[],bestSide:{L:null,R:null},maxL:0,maxR:0,maxU:0,maxD:0,t0:0,frames:0,done:false,lastSeg:0,msg:'',phase:'idle'};
+const swSleep=ms=>new Promise(r=>setTimeout(r,ms));
+function swFrame(maxDim){const v=document.getElementById('swVideo'),k=Math.min(1,maxDim/Math.max(v.videoWidth,v.videoHeight)),c=document.createElement('canvas');c.width=Math.round(v.videoWidth*k);c.height=Math.round(v.videoHeight*k);c.getContext('2d').drawImage(v,0,0,c.width,c.height);return c;}
+function swReset(){
+  Object.assign(sw,{samples:[],seg:new Array(SW_SEG).fill(0),front:0,baseP:null,baseBuf:[],canv:[],bestSide:{L:null,R:null},maxL:0,maxR:0,maxU:0,maxD:0,t0:performance.now(),frames:0,done:false,lastSeg:0,msg:'',phase:'calib'});
+}
+function swPitchRaw(lm){const y=i=>lm[i].y,eye=(y(33)+y(263)+y(133)+y(362))/4;return (y(1)-eye)/(y(152)-eye);}
+function swDirWords(phi){ // phi: screen angle, 0=screen right (user's RIGHT), 90=up
+  const d=((phi*180/Math.PI)+360)%360;
+  const names=['RIGHT','up and to your RIGHT','UP','up and to your LEFT','LEFT','down and to your LEFT','DOWN','down and to your RIGHT'];
+  return names[Math.round(d/45)%8];
+}
+async function swStart(){
+  const box=document.getElementById('swBody');
+  try{
+    ac();
+    if(typeof stream!=='undefined'&&stream){sw.stream=stream;sw.own=false;}
+    else{sw.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:960}},audio:false});sw.own=true;}
+    const v=document.getElementById('swVideo');v.srcObject=sw.stream;await v.play();
+  }catch(e){document.getElementById('swErr').textContent='Camera unavailable ('+e.name+'). Open the hosted https page in Safari and allow the camera.';return;}
+  swReset();sw.running=true;document.getElementById('swStartBtn').classList.add('hidden');document.getElementById('swStopBtn').classList.remove('hidden');
+  document.getElementById('swResult').innerHTML='';
+  say('Look straight at the camera and hold still',true);swLoop();
+}
+function swPause(){sw.running=false;if(sw.own&&sw.stream){sw.stream.getTracks().forEach(t=>t.stop());sw.stream=null;sw.own=false;}}
+async function swLoop(){
+  while(sw.running){
+    const t0=performance.now();
+    try{await swStep();}catch(e){}
+    await swSleep(Math.max(0,80-(performance.now()-t0)));
+  }
+}
+async function swStep(){
+  const v=document.getElementById('swVideo');if(!v||!v.videoWidth)return;
+  const c=swFrame(480),r=await detect(c);if(!sw.running)return;
+  const lm=r.multiFaceLandmarks&&r.multiFaceLandmarks[0];
+  const ov=document.getElementById('swOv'),ctx=ov.getContext('2d');
+  if(ov.width!==c.width){ov.width=c.width;ov.height=c.height;}
+  ctx.clearRect(0,0,ov.width,ov.height);
+  if(!lm){sw.msg='No face found. Look at the camera.';swUI(null);return;}
+  const m=Object.assign(metrics2D(lm,c.width,c.height),canonMetrics(lm,c.width,c.height));
+  if(m.faceFrac<0.28){sw.msg='Move closer so your face fills more of the screen.';drawMesh(ctx,lm,c,false);swUI(m);return;}
+  sw.frames++;
+  const yaw=m.yaw2,praw=swPitchRaw(lm);
+  if(sw.baseP===null){
+    if(Math.abs(yaw)<9){sw.baseBuf.push(praw);}
+    if(sw.baseBuf.length>=8){sw.baseP=median(sw.baseBuf);sw.phase='front';say('Good. Now slowly turn your head in a big circle, like drawing a circle with your nose.',true);}
+  }
+  const pitch=sw.baseP===null?0:-Math.asin(clamp((praw-sw.baseP)/0.2,-1,1))*180/Math.PI;
+  const s={t:performance.now()-sw.t0,yaw,pitch,m,lm,w:c.width,h:c.height};
+  if(sw.samples.length<900)sw.samples.push(s);
+  sw.maxL=Math.max(sw.maxL,yaw);sw.maxR=Math.max(sw.maxR,-yaw);sw.maxU=Math.max(sw.maxU,pitch);sw.maxD=Math.max(sw.maxD,-pitch);
+  // front frames
+  const goodFront=Math.abs(yaw)<7&&Math.abs(pitch)<8&&m.mouthOpen<0.1&&Math.abs(m.roll)<6;
+  if(goodFront){sw.front++;sw.canv.push({c,score:Math.abs(yaw)+Math.abs(pitch)+Math.abs(m.roll),lm,m});sw.canv.sort((a,b)=>a.score-b.score);if(sw.canv.length>24)sw.canv.length=24;}
+  for(const side of ['L','R']){const want=side==='L'?1:-1,d=Math.abs(yaw*want-45);if(yaw*want>28&&yaw*want<62&&Math.abs(pitch)<14){const cur=sw.bestSide[side];if(!cur||d<cur.d){}
+    sw.bestSide[side]=sw.bestSide[side]||[];sw.bestSide[side].push({c,lm,m,d,yaw});sw.bestSide[side].sort((a,b)=>a.d-b.d);if(sw.bestSide[side].length>8)sw.bestSide[side].length=8;}}
+  // direction segments
+  const mag=Math.hypot(yaw,pitch*1.4);
+  if(sw.baseP!==null&&mag>=SW_MIN){
+    const phi=Math.atan2(pitch*1.4,-yaw),idx=Math.floor(((phi+2*Math.PI)%(2*Math.PI))/(2*Math.PI/SW_SEG))%SW_SEG;
+    const before=sw.seg[idx];sw.seg[idx]++;
+    if(before===SW_NEED-1){beep(520+idx*35,0.09,0);buzz(18);}
+  }
+  drawMesh(ctx,lm,c,true);
+  swUI(m,yaw,pitch);
+  const filled=sw.seg.filter(n=>n>=SW_NEED).length;
+  if(filled===SW_SEG&&sw.front>=10&&!sw.done)swFinish(true);
+}
+function drawMesh(ctx,lm,c,good){
+  const W=c.width,H=c.height,acc=getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#1fb5a8';
+  ctx.fillStyle=good?acc:'#ffb703';ctx.globalAlpha=.75;
+  for(let i=0;i<468;i++){ctx.beginPath();ctx.arc(lm[i].x*W,lm[i].y*H,1.3,0,6.283);ctx.fill();}
+  ctx.globalAlpha=1;ctx.strokeStyle=good?acc:'#ffb703';ctx.lineWidth=2;ctx.beginPath();
+  SW_OVAL.forEach((i,k)=>{const x=lm[i].x*W,y=lm[i].y*H;k?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();
+  ctx.fillStyle='#fff';for(const i of SW_KEY){if(!lm[i])continue;ctx.beginPath();ctx.arc(lm[i].x*W,lm[i].y*H,3,0,6.283);ctx.fill();}
+}
+function swUI(m,yaw,pitch){
+  const g=document.getElementById('swRing');if(!g)return;const x=g.getContext('2d'),S=g.width,cx=S/2,R=S*0.42;
+  x.clearRect(0,0,S,S);
+  const acc=getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#1fb5a8',line=getComputedStyle(document.documentElement).getPropertyValue('--line').trim()||'#ccd';
+  for(let i=0;i<SW_SEG;i++){
+    const a0=i*2*Math.PI/SW_SEG,a1=(i+1)*2*Math.PI/SW_SEG-0.06,full=sw.seg[i]>=SW_NEED,part=Math.min(1,sw.seg[i]/SW_NEED);
+    x.beginPath();x.arc(cx,cx,R,-a1,-a0-0.0001,false);x.lineWidth=S*0.09;x.lineCap='butt';x.strokeStyle=full?acc:line;x.globalAlpha=full?1:0.35+0.4*part;x.stroke();
+  }
+  x.globalAlpha=1;
+  x.beginPath();x.arc(cx,cx,S*0.07,0,6.283);x.fillStyle=sw.front>=10?acc:line;x.fill();
+  if(yaw!==undefined&&sw.baseP!==null){const px=cx+clamp(-yaw/45,-1.1,1.1)*R*0.9,py=cx-clamp(pitch*1.4/45,-1.1,1.1)*R*0.9;x.beginPath();x.arc(px,py,S*0.045,0,6.283);x.fillStyle='#ffb703';x.fill();}
+  const filled=sw.seg.filter(n=>n>=SW_NEED).length;
+  const pct=Math.round(100*(filled/SW_SEG*0.85+Math.min(1,sw.front/10)*0.15));
+  let msg=sw.msg;
+  if(m){
+    if(sw.baseP===null){msg='Look straight at the camera and hold still ('+sw.baseBuf.length+'/8)';}
+    else if(sw.front<10&&filled===0){msg='Hold still facing the camera for a moment ('+sw.front+'/10)';}
+    else{
+      const todo=[];for(let i=0;i<SW_SEG;i++)if(sw.seg[i]<SW_NEED)todo.push(i);
+      if(!todo.length)msg=sw.front<10?'Now look straight at the camera and hold still':'Complete';
+      else{
+        const phi=Math.atan2((pitch||0)*1.4,-(yaw||0));let best=todo[0],bd=9;
+        for(const i of todo){const c=(i+.5)*2*Math.PI/SW_SEG;let d=Math.abs(((c-phi+Math.PI*3)%(2*Math.PI))-Math.PI);if(d<bd){bd=d;best=i;}}
+        const cen=(best+.5)*2*Math.PI/SW_SEG,words=swDirWords(cen);
+        msg='Slowly turn '+words+' ('+filled+'/'+SW_SEG+')';
+        if(performance.now()-sw.lastSeg>5000){sw.lastSeg=performance.now();say('Slowly turn '+words.toLowerCase().replace('your ',''));}
+      }
+    }
+  }
+  sw.msg=msg;
+  document.getElementById('swMsg').textContent=msg;
+  document.getElementById('swPct').textContent=pct+'%';
+  document.getElementById('swStat').textContent=sw.samples.length+' readings stored · '+(sw.frames/Math.max(1,(performance.now()-sw.t0)/1000)).toFixed(1)+' per second · yaw '+(yaw===undefined?'–':yaw.toFixed(0))+'° tilt '+(pitch===undefined?'–':pitch.toFixed(0))+'°';
+}
+function swFinish(auto){
+  if(sw.done)return;sw.done=true;sw.running=false;
+  if(auto){shutter();banner('✓ Sweep complete','#1f9d55');say('Sweep complete. You can look at the screen now.',true);setTimeout(hideBanner,2800);}
+  document.getElementById('swStopBtn').classList.add('hidden');document.getElementById('swStartBtn').classList.remove('hidden');document.getElementById('swStartBtn').textContent='Sweep again';
+  swReport();
+  swPause();
+}
+function swFrontSamples(){
+  return sw.canv.map(o=>{const m=Object.assign({},o.m,exp3D(o.lm,o.c.width,o.c.height),skinAndLight(o.c,o.lm));return {lm:o.lm,w:o.c.width,h:o.c.height,m,canvas:o.c};});
+}
+function swSideSamples(side){
+  const a=sw.bestSide[side];if(!a||a.length<4)return null;
+  return a.map(o=>({lm:o.lm,w:o.c.width,h:o.c.height,m:Object.assign({},metrics2D(o.lm,o.c.width,o.c.height),exp3D(o.lm,o.c.width,o.c.height)),canvas:o.c}));
+}
+function swReport(){
+  const S=sw.samples,filled=sw.seg.filter(n=>n>=SW_NEED).length,dur=(performance.now()-sw.t0)/1000;
+  const frontS=S.filter(s=>Math.abs(s.yaw)<7&&Math.abs(s.pitch)<8&&s.m.mouthOpen<0.1&&Math.abs(s.m.roll)<6);
+  const keys=[['cOrbital','Eye gap ÷ eye width (ideal 1)',2],['cOrbNasal','Eye gap ÷ nose width (ideal 1)',2],['cNasoOral','Mouth ÷ nose (ideal 1.5)',2],['cNasoFacial','Nose ÷ face width (ideal 0.25)',3],['cMidLower','Middle ÷ lower third (ideal 1)',2],['faceWH','Face width ÷ height',3],['jawRatio','Jaw width ÷ cheekbone width',3],['asym','Asymmetry %',2]];
+  let h=`<div class="card"><h3>Sweep result</h3><div class="bl"><b>Bottom line</b><br><b>Coverage:</b> ${filled} of ${SW_SEG} directions, ${S.length} readings in ${dur.toFixed(0)} seconds. You turned up to ${sw.maxL.toFixed(0)}° left, ${sw.maxR.toFixed(0)}° right, about ${sw.maxU.toFixed(0)}° up and ${sw.maxD.toFixed(0)}° down.<br><b>What it means:</b> instead of one photo, your front numbers below come from ${frontS.length} separate front-facing readings, so the ± shows how steady each measure really is.</div></div>`;
+  if(frontS.length>=3){
+    const sum=summarise(frontS.map(s=>({m:s.m})));
+    h+=`<div class="card"><h3>Front numbers, from ${frontS.length} readings during the sweep</h3><div class="scroll"><table class="cmp"><tr><th>Measure</th><th>Median</th><th>± wobble</th></tr>${keys.filter(k=>sum[k[0]]).map(k=>`<tr><td>${k[1]}</td><td>${sum[k[0]].v.toFixed(k[2])}</td><td>${sum[k[0]].sd.toFixed(k[2])}</td></tr>`).join('')}</table></div><div class="small">A small ± means the measure is steady. A big ± means it moves a lot with tiny head movements, so treat it loosely.</div></div>`;
+  }else h+=`<div class="card"><div class="small">Not enough straight-on frames with a closed mouth and level head were captured (${frontS.length}). Do the sweep again and hold still facing the camera at the start.</div></div>`;
+  // pose table
+  const rows=[];for(let b=-50;b<=50;b+=10){const arr=S.filter(s=>s.yaw>=b-5&&s.yaw<b+5&&Math.abs(s.pitch)<14);if(arr.length>=3)rows.push({b,n:arr.length,wh:median(arr.map(s=>s.m.faceWH)),nr:median(arr.map(s=>s.m.noseR)),cn:median(arr.map(s=>s.m.cOrbital))});}
+  if(rows.length)h+=`<div class="card"><h3>How the numbers change as you turn</h3><div class="small">Positive = turned to YOUR left. As the head turns, horizontal widths shrink, which is why side-on readings cannot be compared with front readings directly. This is the reason the app only uses the front for ratios.</div><div class="scroll"><table class="cmp"><tr><th>Head turn</th><th>Readings</th><th>Face width ÷ height</th><th>Nose position</th></tr>${rows.map(r=>`<tr><td>${r.b>0?r.b+'° left':r.b<0?(-r.b)+'° right':'straight'}</td><td>${r.n}</td><td>${r.wh.toFixed(3)}</td><td>${r.nr.toFixed(2)}</td></tr>`).join('')}</table></div></div>`;
+  const Ls=swSideSamples('L'),Rs=swSideSamples('R');
+  h+=`<div class="card"><h3>Use this sweep</h3><div class="small">Send the best frames from the sweep into the normal Scan so everything (harmony, canons, Compare, Ask) uses them.</div><div class="row"><button id="swUse" ${frontS.length>=3&&sw.canv.length>=3?'':'disabled'}>Use as my scan and analyse</button><button class="sec" id="swJson">Download numbers (JSON)</button></div><div class="small" id="swUseMsg">${sw.canv.length>=3?'Front frames ready: '+sw.canv.length+'. Left view: '+(Ls?'ready':'not enough')+'. Right view: '+(Rs?'ready':'not enough')+'.':''}</div></div>`;
+  document.getElementById('swResult').innerHTML=h;
+  const use=document.getElementById('swUse');
+  if(use)use.onclick=()=>{
+    try{
+      const fs=swFrontSamples(),mid=fs[0];
+      scans={};scans.front={samples:fs,sum:summarise(fs),url:mid.canvas.toDataURL('image/jpeg',.85),canvas:mid.canvas,lm:mid.lm,kept:true};
+      for(const [side,key] of [['L','left'],['R','right']]){const ss=swSideSamples(side);if(ss)scans[key]={samples:ss,sum:summarise(ss),url:ss[0].canvas.toDataURL('image/jpeg',.85),canvas:ss[0].canvas,lm:ss[0].lm,kept:true};}
+      step=0;try{renderSteps();controls();}catch(e){}
+      analyseNow();switchTab('results');
+    }catch(e){document.getElementById('swUseMsg').textContent='Could not transfer: '+(e.message||e);}
+  };
+  document.getElementById('swJson').onclick=()=>{
+    const out={app:'SculptLocal sweep',date:new Date().toISOString(),seconds:+dur.toFixed(1),readings:S.map(s=>({t:+(s.t/1000).toFixed(2),yaw:+s.yaw.toFixed(1),tilt:+s.pitch.toFixed(1),faceWH:+s.m.faceWH.toFixed(4),jawRatio:+s.m.jawRatio.toFixed(4),asym:+s.m.asym.toFixed(3),cOrbital:+(s.m.cOrbital||0).toFixed(4),cNasoOral:+(s.m.cNasoOral||0).toFixed(4)}))};
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));a.download='sculptlocal-sweep.json';a.click();
+  };
+  try{const hist=JSON.parse(localStorage.getItem('sculptlocal.sweeps')||'[]');hist.push({t:Date.now(),n:S.length,dur:+dur.toFixed(0),dirs:filled,front:frontS.length});localStorage.setItem('sculptlocal.sweeps',JSON.stringify(hist.slice(-20)));}catch(e){}
+}
+function renderSweep(){
+  const box=document.getElementById('swBody');if(!box)return;
+  if(box.dataset.built)return;box.dataset.built='1';
+  box.innerHTML=`<div class="card"><h3>Live sweep</h3>
+   <div class="small">Instead of taking a photo, the camera stays on and the app maps your face in real time, storing a measurement from every reading while you slowly move your head, like setting up Face ID. You get a ring that fills as each direction is covered, plus many more front readings than a single photo. Everything stays on your phone.</div>
+   <div class="small"><b>How:</b> hold the phone at eye level, arm's length, even light. Look straight ahead for a moment, then slowly draw a big circle with your nose, looking left, up, right and down. Voice prompts guide you, so you can watch the ring.</div>
+   <div class="swstage"><video id="swVideo" playsinline muted></video><canvas id="swOv" class="swov"></canvas><div id="swRingBox"><canvas id="swRing" width="220" height="220"></canvas><div id="swPct">0%</div></div></div>
+   <div id="swMsg" class="bl" style="margin-top:8px">Tap Start sweep.</div><div class="small" id="swStat"></div><div class="small" id="swErr" style="color:#c0392b"></div>
+   <div class="row"><button id="swStartBtn">Start sweep</button><button class="sec hidden" id="swStopBtn">Finish now</button></div></div><div id="swResult"></div>`;
+  document.getElementById('swStartBtn').onclick=swStart;
+  document.getElementById('swStopBtn').onclick=()=>swFinish(false);
 }
 
 applyTheme((()=>{try{return localStorage.getItem('sculptlocal.theme')||'light';}catch(e){return 'light';}})());
